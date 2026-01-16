@@ -1,0 +1,557 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Race Analysis</title>
+    <style>
+      * {
+        margin: 0;
+        padding: 0;
+        box-sizing: border-box;
+      }
+      body {
+        -webkit-font-smoothing: antialiased;
+        -moz-osx-font-smoothing: grayscale;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+
+    <script src="https://unpkg.com/react@18/umd/react.production.min.js" crossorigin></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js" crossorigin></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+    <script type="text/babel">
+      const { useState, useEffect } = React;
+
+      const App = () => {
+        const [config, setConfig] = useState(null);
+        const [error, setError] = useState(null);
+
+        useEffect(() => {
+          fetch('./config.json')
+            .then(res => {
+              if (!res.ok) throw new Error('Failed to load config.json');
+              return res.json();
+            })
+            .then(setConfig)
+            .catch(err => setError(err.message));
+        }, []);
+
+        if (error) return <div style={{ padding: '40px', color: '#c00' }}>Error: {error}</div>;
+        if (!config) return <div style={{ padding: '40px', color: '#666' }}>Loading...</div>;
+
+        return <RaceAnalysisTemplate config={config} />;
+      };
+
+      const RaceAnalysisTemplate = ({ config }) => {
+        const [animated, setAnimated] = useState(false);
+        const [hoveredCandidate, setHoveredCandidate] = useState(null);
+
+        useEffect(() => {
+          const timer = setTimeout(() => setAnimated(true), 100);
+          return () => clearTimeout(timer);
+        }, []);
+
+        const { race, candidates, settings } = config;
+
+        // Generate normal distribution points
+        const generateDistribution = (mean, stdDev, points = 200) => {
+          const data = [];
+          const range = stdDev * 3.5;
+          const start = Math.max(0, mean - range);
+          const end = Math.min(100, mean + range);
+
+          for (let i = 0; i <= points; i++) {
+            const x = start + (i / points) * (end - start);
+            const y = (1 / (stdDev * Math.sqrt(2 * Math.PI))) *
+                      Math.exp(-0.5 * Math.pow((x - mean) / stdDev, 2));
+            data.push({ x, y });
+          }
+          return data;
+        };
+
+        // Calculate vote share distributions
+        const voteDistributions = candidates.map(c => ({
+          ...c,
+          data: generateDistribution(c.voteShare.mean, c.voteShare.stdDev)
+        }));
+
+        const maxY = Math.max(...voteDistributions.flatMap(d => d.data.map(p => p.y)));
+
+        // SVG helper functions
+        const createPath = (data, scaleX, scaleY, chartHeight, paddingTop) => {
+          if (data.length === 0) return '';
+          let path = `M ${scaleX(data[0].x)} ${paddingTop + chartHeight}`;
+          data.forEach(point => {
+            path += ` L ${scaleX(point.x)} ${scaleY(point.y)}`;
+          });
+          path += ` L ${scaleX(data[data.length - 1].x)} ${paddingTop + chartHeight} Z`;
+          return path;
+        };
+
+        const createLinePath = (data, scaleX, scaleY) => {
+          if (data.length === 0) return '';
+          let path = `M ${scaleX(data[0].x)} ${scaleY(data[0].y)}`;
+          data.slice(1).forEach(point => {
+            path += ` L ${scaleX(point.x)} ${scaleY(point.y)}`;
+          });
+          return path;
+        };
+
+        // Chart dimensions
+        const width = 700;
+        const barChartHeight = 60 + candidates.length * 45;
+        const distChartHeight = 250;
+        const padding = { top: 30, right: 40, bottom: 40, left: 120 };
+        const chartWidth = width - padding.left - padding.right;
+
+        // Generate tick marks for vote share axis
+        const voteShareTicks = [];
+        for (let i = 0; i <= settings.voteShareMax; i += 10) {
+          voteShareTicks.push(i);
+        }
+
+        return (
+          <div style={{
+            minHeight: '100vh',
+            background: '#FAFAFA',
+            fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
+            color: '#1a1a1a',
+            padding: '40px 24px'
+          }}>
+            <div style={{ maxWidth: '800px', margin: '0 auto' }}>
+
+              {/* Header */}
+              <header style={{ marginBottom: '32px' }}>
+                <h1 style={{
+                  fontSize: '24px',
+                  fontWeight: 600,
+                  margin: '0 0 8px 0',
+                  color: '#111'
+                }}>
+                  {race.title}
+                </h1>
+                <p style={{
+                  fontSize: '14px',
+                  color: '#666',
+                  margin: 0
+                }}>
+                  {race.subtitle}
+                </p>
+              </header>
+
+              {/* Panel 1: Win Probability */}
+              <div style={{
+                background: '#fff',
+                border: '1px solid #e5e5e5',
+                borderRadius: '8px',
+                padding: '24px',
+                marginBottom: '24px'
+              }}>
+                <h2 style={{
+                  fontSize: '14px',
+                  fontWeight: 600,
+                  margin: '0 0 4px 0',
+                  color: '#111'
+                }}>
+                  Probability of Winning
+                </h2>
+                <p style={{
+                  fontSize: '12px',
+                  color: '#888',
+                  margin: '0 0 20px 0'
+                }}>
+                  Synthesized from prediction markets, sentiment analysis, and political commentary
+                </p>
+
+                <svg
+                  viewBox={`0 0 ${width} ${barChartHeight}`}
+                  style={{ width: '100%', height: 'auto' }}
+                >
+                  {/* Grid lines */}
+                  {[0, 25, 50, 75, 100].map(tick => (
+                    <g key={tick}>
+                      <line
+                        x1={padding.left + (tick / 100) * chartWidth}
+                        y1={20}
+                        x2={padding.left + (tick / 100) * chartWidth}
+                        y2={barChartHeight - padding.bottom}
+                        stroke="#f0f0f0"
+                        strokeWidth="1"
+                      />
+                      <text
+                        x={padding.left + (tick / 100) * chartWidth}
+                        y={barChartHeight - 15}
+                        textAnchor="middle"
+                        fill="#999"
+                        fontSize="11"
+                      >
+                        {tick}%
+                      </text>
+                    </g>
+                  ))}
+
+                  {/* Bars with error ranges */}
+                  {candidates.map((candidate, idx) => {
+                    const y = 35 + idx * 45;
+                    const barHeight = 28;
+                    const isHovered = hoveredCandidate === candidate.name;
+
+                    return (
+                      <g
+                        key={candidate.name}
+                        onMouseEnter={() => setHoveredCandidate(candidate.name)}
+                        onMouseLeave={() => setHoveredCandidate(null)}
+                        style={{ cursor: 'pointer' }}
+                      >
+                        {/* Candidate label */}
+                        <text
+                          x={padding.left - 12}
+                          y={y + barHeight / 2 + 4}
+                          textAnchor="end"
+                          fill={isHovered ? '#000' : '#555'}
+                          fontSize="13"
+                          fontWeight={isHovered ? 600 : 400}
+                        >
+                          {candidate.name}
+                        </text>
+
+                        {/* Uncertainty range (lighter bar) */}
+                        <rect
+                          x={padding.left + (candidate.winProb.low / 100) * chartWidth}
+                          y={y}
+                          width={((candidate.winProb.high - candidate.winProb.low) / 100) * chartWidth}
+                          height={barHeight}
+                          fill={candidate.color}
+                          fillOpacity={animated ? 0.15 : 0}
+                          rx="4"
+                          style={{ transition: 'fill-opacity 0.5s ease' }}
+                        />
+
+                        {/* Main bar to mean */}
+                        <rect
+                          x={padding.left}
+                          y={y + 6}
+                          width={animated ? (candidate.winProb.mean / 100) * chartWidth : 0}
+                          height={barHeight - 12}
+                          fill={candidate.color}
+                          fillOpacity={isHovered ? 0.9 : 0.7}
+                          rx="3"
+                          style={{ transition: 'width 0.8s ease-out, fill-opacity 0.2s ease' }}
+                        />
+
+                        {/* Mean marker line */}
+                        <line
+                          x1={padding.left + (candidate.winProb.mean / 100) * chartWidth}
+                          y1={y - 2}
+                          x2={padding.left + (candidate.winProb.mean / 100) * chartWidth}
+                          y2={y + barHeight + 2}
+                          stroke={candidate.color}
+                          strokeWidth="2"
+                          opacity={animated ? 1 : 0}
+                          style={{ transition: 'opacity 0.5s ease 0.5s' }}
+                        />
+
+                        {/* Range labels */}
+                        <text
+                          x={padding.left + (candidate.winProb.mean / 100) * chartWidth + 8}
+                          y={y + barHeight / 2 + 4}
+                          fill={candidate.color}
+                          fontSize="12"
+                          fontWeight="600"
+                          opacity={animated ? 1 : 0}
+                          style={{ transition: 'opacity 0.5s ease 0.6s' }}
+                        >
+                          {candidate.winProb.low}–{candidate.winProb.high}%
+                        </text>
+                      </g>
+                    );
+                  })}
+                </svg>
+
+                <p style={{
+                  fontSize: '11px',
+                  color: '#999',
+                  margin: '12px 0 0 0',
+                  fontStyle: 'italic'
+                }}>
+                  Shaded regions show uncertainty range around central estimate
+                </p>
+              </div>
+
+              {/* Panel 2: Vote Share Distribution */}
+              <div style={{
+                background: '#fff',
+                border: '1px solid #e5e5e5',
+                borderRadius: '8px',
+                padding: '24px',
+                marginBottom: '24px'
+              }}>
+                <h2 style={{
+                  fontSize: '14px',
+                  fontWeight: 600,
+                  margin: '0 0 4px 0',
+                  color: '#111'
+                }}>
+                  Expected Vote Share Distribution
+                </h2>
+                <p style={{
+                  fontSize: '12px',
+                  color: '#888',
+                  margin: '0 0 20px 0'
+                }}>
+                  Estimated vote percentages based on polling and sentiment signals
+                </p>
+
+                <svg
+                  viewBox={`0 0 ${width} ${distChartHeight}`}
+                  style={{ width: '100%', height: 'auto' }}
+                >
+                  {/* Grid lines */}
+                  {voteShareTicks.map(tick => {
+                    const x = padding.left + (tick / settings.voteShareMax) * chartWidth;
+                    return (
+                      <g key={tick}>
+                        <line
+                          x1={x}
+                          y1={30}
+                          x2={x}
+                          y2={distChartHeight - padding.bottom}
+                          stroke="#f0f0f0"
+                          strokeWidth="1"
+                        />
+                        <text
+                          x={x}
+                          y={distChartHeight - 15}
+                          textAnchor="middle"
+                          fill="#999"
+                          fontSize="11"
+                        >
+                          {tick}%
+                        </text>
+                      </g>
+                    );
+                  })}
+
+                  {/* X-axis */}
+                  <line
+                    x1={padding.left}
+                    y1={distChartHeight - padding.bottom}
+                    x2={width - padding.right}
+                    y2={distChartHeight - padding.bottom}
+                    stroke="#ddd"
+                    strokeWidth="1"
+                  />
+
+                  {/* Distribution curves */}
+                  {voteDistributions.map((dist) => {
+                    const isHovered = hoveredCandidate === dist.name;
+                    const isOtherHovered = hoveredCandidate && hoveredCandidate !== dist.name;
+
+                    const scaleX = (x) => padding.left + (x / settings.voteShareMax) * chartWidth;
+                    const scaleY = (y) => 30 + (distChartHeight - padding.bottom - 30) - (y / maxY) * (distChartHeight - padding.bottom - 30);
+
+                    return (
+                      <g
+                        key={dist.name}
+                        style={{ cursor: 'pointer' }}
+                        onMouseEnter={() => setHoveredCandidate(dist.name)}
+                        onMouseLeave={() => setHoveredCandidate(null)}
+                      >
+                        {/* Filled area */}
+                        <path
+                          d={createPath(dist.data, scaleX, scaleY, distChartHeight - padding.bottom - 30, 30)}
+                          fill={dist.color}
+                          fillOpacity={animated ? (isHovered ? 0.35 : isOtherHovered ? 0.08 : 0.18) : 0}
+                          style={{ transition: 'fill-opacity 0.3s ease' }}
+                        />
+
+                        {/* Curve line */}
+                        <path
+                          d={createLinePath(dist.data, scaleX, scaleY)}
+                          fill="none"
+                          stroke={dist.color}
+                          strokeWidth={isHovered ? 2.5 : 1.5}
+                          strokeOpacity={animated ? (isOtherHovered ? 0.25 : 1) : 0}
+                          style={{ transition: 'all 0.3s ease' }}
+                        />
+
+                        {/* Mean marker */}
+                        <circle
+                          cx={scaleX(dist.voteShare.mean)}
+                          cy={distChartHeight - padding.bottom}
+                          r={isHovered ? 5 : 4}
+                          fill={dist.color}
+                          opacity={animated ? 1 : 0}
+                          style={{ transition: 'all 0.3s ease' }}
+                        />
+                      </g>
+                    );
+                  })}
+
+                  {/* Legend */}
+                  {candidates.map((c, idx) => {
+                    const isHovered = hoveredCandidate === c.name;
+                    const legendWidth = Math.max(160, chartWidth / candidates.length);
+                    return (
+                      <g
+                        key={`legend-${c.name}`}
+                        transform={`translate(${padding.left + idx * legendWidth}, 10)`}
+                        style={{ cursor: 'pointer' }}
+                        onMouseEnter={() => setHoveredCandidate(c.name)}
+                        onMouseLeave={() => setHoveredCandidate(null)}
+                      >
+                        <rect
+                          x="0" y="0" width="10" height="10"
+                          fill={c.color}
+                          fillOpacity={isHovered ? 0.9 : 0.7}
+                          rx="2"
+                        />
+                        <text
+                          x="16" y="9"
+                          fill={isHovered ? '#000' : '#666'}
+                          fontSize="11"
+                          fontWeight={isHovered ? 600 : 400}
+                        >
+                          {c.name}: ~{c.voteShare.mean}%
+                        </text>
+                      </g>
+                    );
+                  })}
+                </svg>
+
+                {race.notes && (
+                  <p style={{
+                    fontSize: '11px',
+                    color: '#999',
+                    margin: '12px 0 0 0',
+                    fontStyle: 'italic'
+                  }}>
+                    {race.notes}
+                  </p>
+                )}
+              </div>
+
+              {/* Key Insight Box */}
+              <div style={{
+                background: '#fff',
+                border: '1px solid #e5e5e5',
+                borderRadius: '8px',
+                padding: '20px',
+                marginBottom: '24px'
+              }}>
+                <h3 style={{
+                  fontSize: '13px',
+                  fontWeight: 600,
+                  margin: '0 0 12px 0',
+                  color: '#111'
+                }}>
+                  Why win probability ≠ vote share
+                </h3>
+                <div style={{
+                  display: 'grid',
+                  gridTemplateColumns: '1fr 1fr',
+                  gap: '16px',
+                  fontSize: '12px',
+                  color: '#555',
+                  lineHeight: 1.6
+                }}>
+                  <div>
+                    <strong style={{ color: '#111' }}>Vote share</strong> {settings.voteShareExplainer}
+                  </div>
+                  <div>
+                    <strong style={{ color: '#111' }}>Win probability</strong> {settings.winProbExplainer}
+                  </div>
+                </div>
+              </div>
+
+              {/* Candidate Cards */}
+              <div style={{
+                display: 'grid',
+                gridTemplateColumns: `repeat(${Math.min(candidates.length, 4)}, 1fr)`,
+                gap: '16px',
+                marginBottom: '24px'
+              }}>
+                {candidates.map((candidate) => {
+                  const isHovered = hoveredCandidate === candidate.name;
+                  return (
+                    <div
+                      key={candidate.name}
+                      onMouseEnter={() => setHoveredCandidate(candidate.name)}
+                      onMouseLeave={() => setHoveredCandidate(null)}
+                      style={{
+                        background: '#fff',
+                        border: `1px solid ${isHovered ? candidate.color : '#e5e5e5'}`,
+                        borderRadius: '8px',
+                        padding: '16px',
+                        cursor: 'pointer',
+                        transition: 'border-color 0.2s ease'
+                      }}
+                    >
+                      <div style={{
+                        width: '8px',
+                        height: '8px',
+                        borderRadius: '50%',
+                        background: candidate.color,
+                        marginBottom: '10px'
+                      }} />
+                      <div style={{
+                        fontSize: '13px',
+                        fontWeight: 600,
+                        color: '#111',
+                        marginBottom: '2px'
+                      }}>
+                        {candidate.name}
+                      </div>
+                      <div style={{
+                        fontSize: '11px',
+                        color: '#888',
+                        marginBottom: '12px'
+                      }}>
+                        {candidate.role}
+                      </div>
+                      <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                        <div>
+                          <div style={{ fontSize: '18px', fontWeight: 600, color: candidate.color }}>
+                            {candidate.winProb.low}–{candidate.winProb.high}%
+                          </div>
+                          <div style={{ fontSize: '10px', color: '#999' }}>win prob.</div>
+                        </div>
+                        <div style={{ textAlign: 'right' }}>
+                          <div style={{ fontSize: '18px', fontWeight: 600, color: '#555' }}>
+                            ~{candidate.voteShare.mean}%
+                          </div>
+                          <div style={{ fontSize: '10px', color: '#999' }}>vote share</div>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Footer */}
+              <footer style={{
+                paddingTop: '16px',
+                borderTop: '1px solid #e5e5e5'
+              }}>
+                <p style={{
+                  fontSize: '11px',
+                  color: '#999',
+                  margin: 0
+                }}>
+                  {settings.footer}
+                </p>
+              </footer>
+            </div>
+          </div>
+        );
+      };
+
+      const root = ReactDOM.createRoot(document.getElementById('root'));
+      root.render(<App />);
+    </script>
+  </body>
+</html>

@@ -1,0 +1,38 @@
+{
+  "race": {
+    "title": "Texas Senate GOP Primary",
+    "subtitle": "Bayesian analysis — March 3, 2026",
+    "notes": "~20% of vote goes to other candidates and undecideds. No candidate likely to clear 50% — expect May runoff."
+  },
+
+  "candidates": [
+    {
+      "name": "Ken Paxton",
+      "role": "Attorney General",
+      "color": "#B91C1C",
+      "winProb": { "mean": 51, "low": 48, "high": 55 },
+      "voteShare": { "mean": 33, "stdDev": 6 }
+    },
+    {
+      "name": "John Cornyn",
+      "role": "Incumbent Senator",
+      "color": "#1D4ED8",
+      "winProb": { "mean": 31, "low": 28, "high": 35 },
+      "voteShare": { "mean": 29, "stdDev": 5 }
+    },
+    {
+      "name": "Wesley Hunt",
+      "role": "U.S. Representative",
+      "color": "#047857",
+      "winProb": { "mean": 15, "low": 12, "high": 18 },
+      "voteShare": { "mean": 18, "stdDev": 5 }
+    }
+  ],
+
+  "settings": {
+    "voteShareMax": 60,
+    "winProbExplainer": "accounts for runoff dynamics, where Paxton's MAGA base gives him an edge in low-turnout second rounds — hence his win probability (48-55%) exceeds his vote share (~33%).",
+    "voteShareExplainer": "estimates how many votes each candidate gets in round one. With ~27% undecided and 10+ minor candidates, the frontrunners cluster around 27-35%.",
+    "footer": "Synthesized from prediction markets, social media sentiment, political commentary, and local news. These are probability estimates, not polls."
+  }
+}
